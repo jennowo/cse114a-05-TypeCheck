@@ -117,7 +117,9 @@ env0 =  [ ("z1", VInt 0)
 --------------------------------------------------------------------------------
 lookupId :: Id -> Env -> Value
 --------------------------------------------------------------------------------
-lookupId = error "TBD:lookupId"
+lookupId x env = case lookup x env of
+  Just v  -> v
+  Nothing -> VErr "unbound variable"
 
 --------------------------------------------------------------------------------
 -- | `eval env e` evaluates the Nano expression `e` in the environment `env`
@@ -188,18 +190,60 @@ lookupId = error "TBD:lookupId"
 --------------------------------------------------------------------------------
 eval :: Env -> Expr -> Value
 --------------------------------------------------------------------------------
-eval = error "TBD:eval"
+eval _ (EInt n)           = VInt n
+eval _ (EBool b)          = VBool b
+eval _ ENil               = VNil
+eval env (EVar x)         = lookupId x env
+eval env (EBin op e1 e2)  = evalOp op (eval env e1) (eval env e2)
+eval env (EIf c t f)      = case eval env c of
+  VBool True              -> eval env t
+  VBool False             -> eval env f
+  _                       -> VErr "type error: if"
+eval env (ELet x _ e1 e2) =
+  let v1                  = eval newEnv e1
+      newEnv              = extendEnv x v1 env
+  in  eval newEnv e2
+eval env (ELam x _ body)  = VClos env x body
+eval env (EApp e1 e2)     =
+  case eval env e1 of
+    VClos cenv x body     -> eval (extendEnv x (eval env e2) cenv) body
+    VPrim f               -> f (eval env e2)
+    _                     -> VErr "type error: app"
 
 --------------------------------------------------------------------------------
 evalOp :: Binop -> Value -> Value -> Value
 --------------------------------------------------------------------------------
 
-evalOp = error "TBD:evalOp"
+evalOp Plus (VInt a) (VInt b)     = VInt (a + b)
+evalOp Minus (VInt a) (VInt b)    = VInt (a - b)
+evalOp Mul (VInt a) (VInt b)      = VInt (a * b)
+evalOp Eq v1 v2                   = VBool (v1 == v2)
+evalOp Ne v1 v2                   = VBool (v1 /= v2)
+evalOp Lt (VInt a) (VInt b)       = VBool (a < b)
+evalOp Le (VInt a) (VInt b)       = VBool (a <= b)
+evalOp And (VBool b1) (VBool b2)  = VBool (b1 && b2)
+evalOp Or (VBool b1) (VBool b2)   = VBool (b1 || b2)
+evalOp Cons v1 v2                 = VPair v1 v2
+evalOp _ _ _                      = VErr "type error: binop"
 
+extendEnv :: Id -> Value -> Env -> Env
+extendEnv x v env = (x, v) : env
 
 prelude :: Env
 prelude =
-  [ -- HINT: you may extend this "built-in" environment
+  [ ("head", VPrim (\v -> case v of
+                            VPair h _ -> h
+                            VNil      -> VErr "head of empty list"
+                            _         -> VErr "type error: head"))
+  , ("tail", VPrim (\v -> case v of
+                            VPair _ t -> t
+                            VNil      -> VErr "tail of empty list"
+                            _         -> VErr "type error: tail"))
+  , ("null", VPrim (\v -> case v of
+                            VNil      -> VBool True
+                            VPair _ _ -> VBool False
+                            _         -> VErr "type error: null"))
+  , (":",    VPrim (\h -> VPrim (\t -> VPair h t)))
   ]
 
 
@@ -212,4 +256,7 @@ typeSafeEval :: Env -> Expr -> Value
 --   If the expression is type-safe, then evaluate it and return the value.
 --   Otherwise, return `VErr` with some error message.
 
-typeSafeEval = error "TBD:typeSafeEval"
+typeSafeEval env e =
+  case typeCheck preludeTypes e of
+    Ok _      -> eval env e
+    Error msg -> VErr msg
